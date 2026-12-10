@@ -23,48 +23,53 @@ steps:
     uses: actions/setup-node@v4
     with:
       node-version: 20
-      cache: npm
 
-  - name: Setup Java
+  - name: Setup Java 17
     uses: actions/setup-java@v4
     with:
       distribution: temurin
-      java-version: 17
+      java-version: '17'
 
   - name: Setup Android SDK
     uses: android-actions/setup-android@v3
 
-  - name: Accept Android licenses
-    run: yes | sdkmanager --licenses || true
-
   - name: Install Android SDK packages
     run: |
-      sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      set -e
+      yes | sdkmanager --licenses || true
+      sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-  - name: Extract game project
+  - name: Extract project ZIP
     run: |
       set -e
-      ZIP_FILE=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1)
+      ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
+
       if [ -z "$ZIP_FILE" ]; then
         echo "ERROR: Project ZIP not found"
         exit 1
       fi
-      mkdir -p project
-      unzip -o "$ZIP_FILE" -d project
-      PACKAGE_FILE=$(find project -name package.json -type f | head -n 1)
-      if [ -z "$PACKAGE_FILE" ]; then
+
+      mkdir -p source
+      unzip -q "$ZIP_FILE" -d source
+
+      APP_DIR=$(find source -type f -name package.json -printf '%h\n' | head -n 1)
+
+      if [ -z "$APP_DIR" ]; then
         echo "ERROR: package.json not found"
         exit 1
       fi
-      echo "APP_DIR=$(dirname "$PACKAGE_FILE")" >> "$GITHUB_ENV"
 
-  - name: Check project files
+      echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+
+  - name: Verify project files
     run: |
       set -e
       cd "$APP_DIR"
       test -f package.json
-      test -f capacitor.config.json || test -f capacitor.config.ts || test -f capacitor.config.js
+      test -f capacitor.config.json
       test -f www/index.html
+      test -f scripts/build.mjs
+      test -f scripts/patch-android.mjs
 
   - name: Install dependencies
     run: |
@@ -72,65 +77,42 @@ steps:
       cd "$APP_DIR"
       npm install --no-audit --no-fund
 
-  - name: Ensure Capacitor dependencies
-    run: |
-      set -e
-      cd "$APP_DIR"
-      node -e "
-      const p=require('./package.json');
-      const d={...p.dependencies,...p.devDependencies};
-      const missing=['@capacitor/core','@capacitor/cli','@capacitor/android'].filter(x=>!d[x]);
-      if(missing.length) console.log(missing.join(' '));
-      " > /tmp/missing.txt
-      if [ -s /tmp/missing.txt ]; then
-        npm install --no-audit --no-fund $(cat /tmp/missing.txt)
-      fi
-
-  - name: Install TypeScript if needed
-    run: |
-      set -e
-      cd "$APP_DIR"
-      if [ -f capacitor.config.ts ]; then
-        npm install --save-dev typescript
-      fi
-
   - name: Build web application
     run: |
       set -e
       cd "$APP_DIR"
-      npm run build --if-present
-      test -f www/index.html
+      npm run build
 
-  - name: Generate Android project
+  - name: Create Android project
     run: |
       set -e
       cd "$APP_DIR"
-      if [ ! -d android ]; then
-        npx cap add android
-      fi
+      npx cap add android
 
-  - name: Sync Android project
+  - name: Synchronize Android
     run: |
       set -e
       cd "$APP_DIR"
       npx cap sync android
 
-  - name: Build debug APK
+  - name: Apply landscape and fullscreen
+    run: |
+      set -e
+      cd "$APP_DIR"
+      npm run android:patch
+
+  - name: Build APK
     run: |
       set -e
       cd "$APP_DIR/android"
       chmod +x gradlew
-      ./gradlew assembleDebug --no-daemon
+      ./gradlew --no-daemon assembleDebug
 
   - name: Verify APK
     run: |
       set -e
-      APK=$(find "$APP_DIR/android/app/build/outputs/apk/debug" -type f -name "*.apk" | head -n 1)
-      if [ -z "$APK" ]; then
-        echo "ERROR: APK was not generated"
-        exit 1
-      fi
-      echo "APK generated successfully: $APK"
+      APK="$APP_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+      test -s "$APK"
       mkdir -p "$GITHUB_WORKSPACE/apk-output"
       cp "$APK" "$GITHUB_WORKSPACE/apk-output/Legend-Coach.apk"
 
