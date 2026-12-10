@@ -1,6 +1,6 @@
 name: Build Legend Coach APK
 
-on:
+"on":
 workflow_dispatch:
 push:
 branches:
@@ -10,8 +10,8 @@ permissions:
 contents: read
 
 jobs:
-build:
-name: Build Android APK
+build-apk:
+name: Build Legend Coach Android
 runs-on: ubuntu-latest
 timeout-minutes: 45
 
@@ -37,84 +37,103 @@ steps:
     run: |
       set -e
       yes | sdkmanager --licenses || true
-      sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      sdkmanager --install \
+        "platform-tools" \
+        "platforms;android-35" \
+        "build-tools;35.0.0"
 
-  - name: Extract project ZIP
+  - name: Extract game project
     run: |
       set -e
-      ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
 
-      if [ -z "$ZIP_FILE" ]; then
-        echo "ERROR: Project ZIP not found"
+      ZIP_FILE="$GITHUB_WORKSPACE/Legend-Coach-New-Project.zip"
+
+      if [ ! -f "$ZIP_FILE" ]; then
+        echo "ERROR: Legend-Coach-New-Project.zip not found"
         exit 1
       fi
 
-      mkdir -p source
-      unzip -q "$ZIP_FILE" -d source
+      mkdir -p "$GITHUB_WORKSPACE/extracted"
 
-      APP_DIR=$(find source -type f -name package.json -printf '%h\n' | head -n 1)
+      unzip -q "$ZIP_FILE" -d "$GITHUB_WORKSPACE/extracted"
 
-      if [ -z "$APP_DIR" ]; then
-        echo "ERROR: package.json not found"
+      PROJECT_DIR="$GITHUB_WORKSPACE/extracted/legend-coach-new"
+
+      if [ ! -d "$PROJECT_DIR" ]; then
+        echo "ERROR: Project folder not found"
         exit 1
       fi
 
-      echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+      echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-  - name: Verify project files
+  - name: Verify project structure
     run: |
       set -e
-      cd "$APP_DIR"
+      cd "$PROJECT_DIR"
+
       test -f package.json
       test -f capacitor.config.json
       test -f www/index.html
       test -f scripts/build.mjs
       test -f scripts/patch-android.mjs
 
-  - name: Install dependencies
+      echo "Project files verified successfully."
+
+  - name: Install project dependencies
     run: |
       set -e
-      cd "$APP_DIR"
+      cd "$PROJECT_DIR"
       npm install --no-audit --no-fund
 
   - name: Build web application
     run: |
       set -e
-      cd "$APP_DIR"
+      cd "$PROJECT_DIR"
       npm run build
 
   - name: Create Android project
     run: |
       set -e
-      cd "$APP_DIR"
+      cd "$PROJECT_DIR"
       npx cap add android
 
-  - name: Synchronize Android
+  - name: Synchronize Android project
     run: |
       set -e
-      cd "$APP_DIR"
+      cd "$PROJECT_DIR"
       npx cap sync android
 
-  - name: Apply landscape and fullscreen
+  - name: Apply landscape and fullscreen settings
     run: |
       set -e
-      cd "$APP_DIR"
+      cd "$PROJECT_DIR"
       npm run android:patch
 
-  - name: Build APK
+  - name: Build Android APK
     run: |
       set -e
-      cd "$APP_DIR/android"
+      cd "$PROJECT_DIR/android"
+
       chmod +x gradlew
+
       ./gradlew --no-daemon assembleDebug
 
-  - name: Verify APK
+  - name: Verify generated APK
     run: |
       set -e
-      APK="$APP_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
-      test -s "$APK"
+
+      APK="$PROJECT_DIR/android/app/build/outputs/apk/debug/app-debug.apk"
+
+      if [ ! -s "$APK" ]; then
+        echo "ERROR: APK file is missing or empty"
+        exit 1
+      fi
+
       mkdir -p "$GITHUB_WORKSPACE/apk-output"
+
       cp "$APK" "$GITHUB_WORKSPACE/apk-output/Legend-Coach.apk"
+
+      echo "APK successfully generated."
 
   - name: Upload APK
     uses: actions/upload-artifact@v4
